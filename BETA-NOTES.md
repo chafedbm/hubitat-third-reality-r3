@@ -33,3 +33,5 @@ The cleanup removes current Hubitat attribute values and this driver's internal 
 - Enable debug logging only while investigating issues. It turns off after 30 minutes.
 
 Report firmware, Hubitat version and relevant logs with issues. Some Zigbee attributes may be unsupported on older firmware.
+
+Description text logging defaults on for selected state changes. Debug logging defaults off and turns off after 30 minutes. TVOC and lux updates do not generate description info logs.

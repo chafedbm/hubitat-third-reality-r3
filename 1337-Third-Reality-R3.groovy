@@ -47,6 +47,7 @@ metadata {
     }
     preferences {
         input name: "debugLog", type: "bool", title: "Debug logging", defaultValue: false
+        input name: "descriptionLog", type: "bool", title: "Description text logging", defaultValue: true
     }
 }
 
@@ -104,6 +105,12 @@ private void emitValue(String name, Object value, String unit = null) {
     if (device.currentValue(name)?.toString() == value.toString()) return
     Map event = [name: name, value: value]
     if (unit != null) event.unit = unit
+    if (descriptionLog && name in ["motion", "switch", "level", "colorTemperature", "presenceDistance",
+            "motionSensitivity", "presenceSensitivity", "presenceHold", "tvocAlertEnabled", "tvocAlertThreshold"]) {
+        String text = device.displayName + " " + name + " is " + value + (unit ? " " + unit : "")
+        event.descriptionText = text
+        log.info text
+    }
     sendEvent(event)
 }
 
@@ -266,7 +273,7 @@ def setHue(value) { return setColor([hue: value, saturation: device.currentValue
 def setSaturation(value) { return setColor([hue: device.currentValue("hue") ?: 0, saturation: value]) }
 def setColorTemperature(value, rate = null, level = null) {
     Integer kelvin = value as Integer
-    if (kelvin < 2000 || kelvin > 6493) { log.warn "Temperature outside 2000Ã¢â‚¬â€œ6493 K"; return [] }
+    if (kelvin < 2000 || kelvin > 6493) { log.warn "Temperature outside 2000ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“6493 K"; return [] }
     Integer mired = Math.max(154, Math.min(500, Math.round(1000000.0d / kelvin) as Integer))
     Integer duration = rate == null ? 10 : Math.max(0, Math.min(65535, ((rate as BigDecimal) * 10).intValue()))
     List result = lightCommand(0x0300, 0x0A, little16(mired) + " " + little16(duration), [[0x0300, 7], [0x0300, 8]])
