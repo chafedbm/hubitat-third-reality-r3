@@ -1,4 +1,4 @@
-# Beta 3.13.37
+# Beta 3.13.37_02
 
 ## Validation
 
@@ -8,19 +8,19 @@ The prior driver read the four presence settings and TVOC alert settings on a se
 
 ## Switching drivers
 
-### 1337 to built-in
+### Custom to built-in
 
 1. Run clearHubitatStates on the Commands page.
 2. Change Type to Third Reality Multi-Function Night Light R3 and save.
 3. Run Configure, then Refresh if available.
 
-### Built-in to 1337
+### Built-in to custom
 
-1. Change Type to 1337 Third Reality R3 and save.
+1. Change Type to ThirdReality Smart Presence Sensor R3 Codex and save.
 2. Run clearHubitatStates.
 3. Run Configure and Refresh.
 
-The cleanup removes current Hubitat attribute values and this driver's internal state. Incoming Zigbee reports may repopulate values. Sensor settings remain intact.
+The cleanup calls deleteAllStates() for stored state and atomic state, followed by deleteAllCurrentStates() for current attribute values. Incoming Zigbee reports may repopulate values. Sensor settings remain intact. This revised cleanup requires Hubitat testing; if it fails, use the built-in Device driver and its Delete All States and Delete All Current States commands.
 
 ## Testing checklist
 

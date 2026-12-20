@@ -1,12 +1,12 @@
 # 1337 Third Reality R3
 
-Standalone Hubitat driver, version **3.13.37**, for Third Reality model 3RPL01084Z. Developed with OpenAI Codex.
+Standalone Hubitat driver, version **3.13.37_02**, for Third Reality model 3RPL01084Z. Developed with OpenAI Codex.
 
 ## Install
 
 1. In Hubitat open **Drivers Code** and select **New Driver**.
-2. Paste the contents of [1337-Third-Reality-R3.groovy](1337-Third-Reality-R3.groovy) and save.
-3. Select **1337 Third Reality R3** as the device Type and save.
+2. Paste the contents of [31337-Third-Reality-R3.groovy](31337-Third-Reality-R3.groovy) and save.
+3. Select **ThirdReality Smart Presence Sensor R3 Codex** as the device Type and save.
 4. Follow the [beta notes](BETA-NOTES.md) to configure the device.
 
 ## Features
@@ -15,7 +15,7 @@ Standalone Hubitat driver, version **3.13.37**, for Third Reality model 3RPL0108
 - Read TVOC, control the alert threshold and enablement, and request calibration reset.
 - Control light power, level, color, XY coordinates, color temperature, startup behavior and effects.
 - Read startup color temperature and light power-on behavior.
-- Clear Hubitat states with clearHubitatStates.
+- Clear stored driver states and current attribute values with clearHubitatStates.
 - Debug logging defaults off and automatically turns off after 30 minutes when enabled.
 
 ## Validation

@@ -1,6 +1,6 @@
 /**
  * ThirdReality Smart Presence Sensor R3 Codex
- * Version 3.13.37
+ * Version 3.13.37_02
  * Independent Hubitat driver for 3RPL01084Z.
  * Protocol reference: Zigbee2MQTT third_reality device definition.
  * Developed with OpenAI Codex. Beta hardware validation is ongoing.
@@ -77,7 +77,7 @@ def readHardwareSettings() {
 }
 
 def refresh() {
-    emitValue("driverVersion", "3.13.37")
+    emitValue("driverVersion", "3.13.37_02")
     List commands = []
     [[0x0006, 0], [0x0008, 0], [0x0300, 0], [0x0300, 1],
      [0x0300, 3], [0x0300, 4], [0x0300, 7], [0x0300, 8], [0x0300, 0x4010], [0x0006, 0x4003], [0x0400, 0], [0x0406, 0], [0x042E, 0]].each { pair ->
@@ -281,14 +281,15 @@ def setColorTemperature(value, rate = null, level = null) {
     return result
 }
 def clearHubitatStates() {
-    state.clear()
+    // Clear stored state/atomicState and current attribute values on the hub.
+    deleteAllStates()
     deleteAllCurrentStates()
-    log.info "Cleared Hubitat states for this device"
+    log.info "Cleared stored and current Hubitat states for this device"
 }
 
-def installed() { emitValue("driverVersion", "3.13.37") }
+def installed() { emitValue("driverVersion", "3.13.37_02") }
 def updated() {
-    emitValue("driverVersion", "3.13.37")
+    emitValue("driverVersion", "3.13.37_02")
     unschedule("disableDebug")
     if (debugLog) runIn(1800, "disableDebug")
 }
