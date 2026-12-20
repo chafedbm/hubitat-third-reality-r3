@@ -1,12 +1,12 @@
 /**
- * 1337 Third Reality R3
+ * ThirdReality Smart Presence Sensor R3 Codex
  * Version 3.13.37
  * Independent Hubitat driver for 3RPL01084Z.
  * Protocol reference: Zigbee2MQTT third_reality device definition.
  * Developed with OpenAI Codex. Beta hardware validation is ongoing.
  */
 metadata {
-    definition(name: "1337 Third Reality R3", namespace: "1337", author: "1337 Community") {
+    definition(name: "ThirdReality Smart Presence Sensor R3 Codex", namespace: "chafedbm", author: "Codex") {
         capability "Sensor"
         capability "Actuator"
         capability "MotionSensor"
