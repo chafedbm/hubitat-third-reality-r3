@@ -16,7 +16,7 @@ loader.parseClass("package hubitat.device; enum Protocol { ZIGBEE }")
 def driver = new GroovyShell(loader, new Binding([
     convertHueToGenericColorName: { h,s -> "test RGB" },
     convertTemperatureToGenericColorName: { k -> "test CT" },
-    now: { 1000L }, runInMillis: { ms, handler, opts -> values.job = opts.data },
+    runIn: { Object... args -> values.timer = args }, now: { 1000L }, runInMillis: { ms, handler, opts -> values.job = opts.data },
     unschedule: { handler -> values.job = null }, sendHubCommand: { action -> values.retry = action.frames },
     zigbee: radio, state: [:], settings: [rgbTransitionSeconds:"2"],
     device: [currentValue: { key -> values[key] }],
@@ -92,3 +92,36 @@ driver.parse("test")
 assert values.illuminance == 10
 assert driver.refresh().contains("read 768 [3, 4]")
 println "R3 command ordering, timing, color round trips and sensor parsing passed"
+
+driver.settings.r3HueDegrees = true
+driver.settings.levelSeconds = "0.4"
+driver.settings.rgbTransitionSeconds = "level"
+assert driver.setColor(hue:180,saturation:100,level:50) == driver.setRGB(0,128,128)
+assert driver.setColorWithTransition(50,100,50,0.4) == driver.setRGB(0,128,128)
+assert driver.setRGB(0,128,128).first().endsWith("04 00")
+assert driver.setPreviousEffect().last() == "write 3 64 0B 00"
+driver.setNextEffect()
+assert values.effectName == "None"
+assert driver.setNextEffect().last() == "write 768 1 01 11"
+assert driver.flashOff().first() == "write 768 1 00 00"
+assert driver.flash().last() == "write 3 64 00 00"
+def token = driver.state.flashToken
+driver.off()
+assert !driver.state.flashToken
+values.retry = null
+driver.flashTick([token:token])
+assert !values.retry
+values.switch = "off"
+values.level = 50
+assert driver.flashWhite().size() > 2
+driver.restoreFlash([token:driver.state.flashToken])
+driver.finishFlash([token:driver.state.flashToken])
+assert values.retry.contains("write 6 0 ")
+assert driver.flashGreen().size() > 2
+driver.on()
+assert !driver.state.savedLight
+assert values.networkStatus == "online"
+driver.state.lastRx = -5400000L
+driver.checkActivity()
+assert values.networkStatus == "offline"
+println "R3 effects, cancellation, activity, hue and timing passed"

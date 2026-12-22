@@ -1,6 +1,6 @@
 # 1337 Third Reality R3
 
-Standalone Hubitat driver, version **3.13.37_04**, for Third Reality model 3RPL01084Z. Developed with OpenAI Codex.
+Standalone Hubitat driver, version **3.13.37_05**, for Third Reality model 3RPL01084Z. Developed with OpenAI Codex.
 
 ## Update an existing installation
 
@@ -24,6 +24,8 @@ Open **Drivers Code** and select the existing **ThirdReality Smart Presence Sens
 - Read startup color temperature and light power-on behavior.
 - Clear stored driver states and current attribute values with clearHubitatStates.
 - Debug logging defaults off and automatically turns off after 30 minutes when enabled.
+
+For flash commands, numbered effects, optional hue in degrees and inferred network status, see the [test checklist](BETA-NOTES.md).
 
 ## Rule Machine
 

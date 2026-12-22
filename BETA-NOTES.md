@@ -1,6 +1,14 @@
-# Beta 3.13.37_04
+# Beta 3.13.37_05
 
-## Light control and reporting
+## Changes and test checklist for 3.13.37_05
+
+- Added Hubitat Light and LightEffects. Run Read Light State or save preferences to populate the effect list. Effect 0 stops, 1 cycles colors, 2 blinks, 3 breathes, 4 requests Okay and 5 requests Channel Change. Next and Previous wrap. Effect names describe requests because the R3 does not report effect state.
+- Try Flash Once, then Flash and Flash Off. Flash repeats the Zigbee blink request every two seconds until stopped. Off cancels scheduled repeats. Test Flash White and Flash Green from both RGB and CT. They temporarily change the light and attempt to restore the previously reported settings after one second. A new lighting command can interrupt restoration. Read Light State first if the prior color is unknown.
+- Added 200 and 400 ms transitions. RGB and CT can follow the level transition time. Optional degree mode changes Set Color, Set Hue and hue reports to 0-360. Leave it disabled for existing percentage rules. Set Color With Transition always uses 0-100.
+- Network status estimates activity from received Zigbee frames. After 90 minutes of silence it reports offline until another frame arrives. Unknown means no samples yet.
+- New effects and timing controls need physical testing. No Hue bridge or group settings are required.
+
+## Light control and reporting in 3.13.37_04
 
 - The driver sends the power or brightness command first and the color command 100 ms later. Only reads follow the transition. Earlier versions could issue a delayed brightness command that switched the light back on after Off.
 - A native Off during a level fade stops the ramp first. A fresh On report after the requested shutoff can trigger one additional Off. A newer On, color or brightness request cancels that check.
@@ -10,7 +18,7 @@
 - The existing RGB preference is preserved. Default level and CT transitions are one second. On and Off use native commands by default. Other preferences control minimum nonzero level, continuous dimming rate and the lux change required to publish an event. The lux filter runs on the hub.
 - Debug logging includes outgoing light frames. Debug stays off by default and automatically disables after 30 minutes when enabled.
 
-## Validation
+## Validation of 3.13.37_04
 
 Tested on one Third Reality **3RPL01084Z** with firmware **v1.00.40**. The checks compare commands with device-reported states. Visual color accuracy, flicker and perceived smoothness require observation.
 
