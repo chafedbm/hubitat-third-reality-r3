@@ -1,6 +1,6 @@
 /**
  * ThirdReality Smart Presence Sensor R3 Codex
- * Version 3.13.37_02
+ * Version 3.13.37_03
  * Independent Hubitat driver for 3RPL01084Z.
  * Protocol reference: Zigbee2MQTT third_reality device definition.
  * Developed with OpenAI Codex. Beta hardware validation is ongoing.
@@ -46,6 +46,8 @@ metadata {
         command "clearHubitatStates"
     }
     preferences {
+        input name: "rgbTransitionSeconds", type: "enum", title: "RGB transition time",
+            options: ["0": "Instant", "0.5": "0.5 s", "1": "1 s", "1.5": "1.5 s", "2": "2 s", "5": "5 s"], defaultValue: "1"
         input name: "debugLog", type: "bool", title: "Debug logging", defaultValue: false
         input name: "descriptionLog", type: "bool", title: "Description text logging", defaultValue: true
     }
@@ -77,7 +79,7 @@ def readHardwareSettings() {
 }
 
 def refresh() {
-    emitValue("driverVersion", "3.13.37_02")
+    emitValue("driverVersion", "3.13.37_03")
     List commands = []
     [[0x0006, 0], [0x0008, 0], [0x0300, 0], [0x0300, 1],
      [0x0300, 3], [0x0300, 4], [0x0300, 7], [0x0300, 8], [0x0300, 0x4010], [0x0006, 0x4003], [0x0400, 0], [0x0406, 0], [0x042E, 0]].each { pair ->
@@ -287,9 +289,9 @@ def clearHubitatStates() {
     log.info "Cleared stored and current Hubitat states for this device"
 }
 
-def installed() { emitValue("driverVersion", "3.13.37_02") }
+def installed() { emitValue("driverVersion", "3.13.37_03") }
 def updated() {
-    emitValue("driverVersion", "3.13.37_02")
+    emitValue("driverVersion", "3.13.37_03")
     unschedule("disableDebug")
     if (debugLog) runIn(1800, "disableDebug")
 }
@@ -313,6 +315,12 @@ def setStartupColorMired(value) {
     if ((mired < 154 || mired > 500) && mired != 65535) return []
     return standardWrite(0x0300, 0x4010, 0x21, mired)
 }
+private Integer rgbTransitionTenths() {
+    try {
+        BigDecimal seconds = new BigDecimal((settings?.rgbTransitionSeconds ?: "1").toString())
+        return Math.max(0, Math.min(65535, (seconds * 10).intValue()))
+    } catch (Exception ignored) { return 10 }
+}
 def setXY(x, y) {
     Double cx
     Double cy
@@ -323,7 +331,7 @@ def setXY(x, y) {
     if (!Double.isFinite(cx) || !Double.isFinite(cy) || cx <= 0 || cy <= 0 || cx + cy > 1) return []
     Integer rx = Math.min(0xFEFF, Math.round(cx * 65536) as Integer)
     Integer ry = Math.min(0xFEFF, Math.round(cy * 65536) as Integer)
-    return lightCommand(0x0300, 0x07, little16(rx) + " " + little16(ry) + " " + little16(10), [[0x0300, 3], [0x0300, 4]])
+    return lightCommand(0x0300, 0x07, little16(rx) + " " + little16(ry) + " " + little16(rgbTransitionTenths()), [[0x0300, 3], [0x0300, 4]])
 }
 def runLightEffect(String effect) {
     Map identify = [blink: 0, breathe: 1, okay: 2, channel_change: 11, finish_effect: 254, stop_effect: 255]

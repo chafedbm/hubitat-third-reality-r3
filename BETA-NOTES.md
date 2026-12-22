@@ -1,4 +1,4 @@
-# Beta 3.13.37_02
+# Beta 3.13.37_03
 
 ## Validation
 
@@ -22,11 +22,16 @@ The prior driver read the four presence settings and TVOC alert settings on a se
 
 The cleanup calls deleteAllStates() for stored state and atomic state, followed by deleteAllCurrentStates() for current attribute values. Incoming Zigbee reports may repopulate values. Sensor settings remain intact. This revised cleanup requires Hubitat testing; if it fails, use the built-in Device driver and its Delete All States and Delete All Current States commands.
 
+## Changes in 3.13.37_03
+
+Added the RGB transition time preference (default 1 second). Color and XY commands send the selected duration to the device. Smoothness and color path depend on the device. Hardware verification is pending.
+
 ## Testing checklist
 
 - Verify motion and vacancy while seated.
 - Read all hardware settings and compare against the built-in driver.
 - Change one setting at a time and verify readback.
+- Test RGB transition time at 2 seconds with Set Color in Rule Machine.
 - Test light power, dimming, XY color, color temperature and startup behavior.
 - Test TVOC alert settings. Calibration reset changes the sensor's calibration, so run it only intentionally.
 - Test clearHubitatStates and both switching directions.
