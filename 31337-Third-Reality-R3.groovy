@@ -1,12 +1,13 @@
 /**
  * ThirdReality Smart Presence Sensor R3 Codex
- * Version 3.13.37_03
+ * Version 3.13.37_04
  * Independent Hubitat driver for 3RPL01084Z.
  * Protocol reference: Zigbee2MQTT third_reality device definition.
  * Developed with OpenAI Codex. Beta hardware validation is ongoing.
  */
 metadata {
-    definition(name: "ThirdReality Smart Presence Sensor R3 Codex", namespace: "chafedbm", author: "Codex") {
+    definition(name: "ThirdReality Smart Presence Sensor R3 Codex", namespace: "chafedbm", author: "Codex",
+        importUrl: "https://raw.githubusercontent.com/chafedbm/hubitat-third-reality-r3/main/31337-Third-Reality-R3.groovy") {
         capability "Sensor"
         capability "Actuator"
         capability "MotionSensor"
@@ -14,6 +15,14 @@ metadata {
         capability "Switch"
         capability "Switch Level"
         capability "ColorControl"
+        capability "ChangeLevel"
+        capability "ColorMode"
+        command "readLightState"
+        command "setWhitePreset", [[name:"White preset", type:"ENUM", constraints: whitePresets().keySet().toList()],
+            [name:"Level (%)", type:"NUMBER"], [name:"Seconds", type:"NUMBER"]]
+        command "setRGB", [[name:"Red (0-255)", type:"NUMBER"], [name:"Green (0-255)", type:"NUMBER"], [name:"Blue (0-255)", type:"NUMBER"]]
+        command "setColorWithTransition", [[name:"Hue (0-100)", type:"NUMBER"], [name:"Saturation (0-100)", type:"NUMBER"],
+            [name:"Level (0-100)", type:"NUMBER"], [name:"Seconds", type:"NUMBER"]]
         capability "ColorTemperature"
         capability "Refresh"
         capability "Configuration"
@@ -48,6 +57,18 @@ metadata {
     preferences {
         input name: "rgbTransitionSeconds", type: "enum", title: "RGB transition time",
             options: ["0": "Instant", "0.5": "0.5 s", "1": "1 s", "1.5": "1.5 s", "2": "2 s", "5": "5 s"], defaultValue: "1"
+        input name: "levelSeconds", type: "enum", title: "Level transition time",
+            options: ["0":"Instant", "0.5":"0.5 s", "1":"1 s", "2":"2 s", "5":"5 s"], defaultValue: "1"
+        input name: "ctSeconds", type: "enum", title: "Color temperature transition time",
+            options: ["0":"Instant", "0.5":"0.5 s", "1":"1 s", "2":"2 s", "5":"5 s"], defaultValue: "1"
+        input name: "onSeconds", type: "enum", title: "On transition time",
+            options: ["0":"Native On", "0.5":"0.5 s", "1":"1 s", "2":"2 s", "5":"5 s"], defaultValue: "0"
+        input name: "offSeconds", type: "enum", title: "Off transition time",
+            options: ["0":"Native Off", "0.5":"0.5 s", "1":"1 s", "2":"2 s", "5":"5 s"], defaultValue: "0"
+        input name: "r3MinimumLevel", type: "number", title: "Minimum nonzero level (%)", range: "1..100", defaultValue: 1
+        input name: "rampRate", type: "enum", title: "Start level change rate",
+            options: ["25":"Slow", "50":"Medium", "100":"Fast"], defaultValue: "50"
+        input name: "luxDelta", type: "number", title: "Minimum change to publish (lux)", range: "1..65535", defaultValue: 1
         input name: "debugLog", type: "bool", title: "Debug logging", defaultValue: false
         input name: "descriptionLog", type: "bool", title: "Description text logging", defaultValue: true
     }
@@ -65,11 +86,15 @@ private Map settingsTable() {
     ]
 }
 
-private List queueRead(Integer cluster, Integer attr, Boolean manufacturer = false) {
-    def result = manufacturer ?
-        zigbee.readAttribute(cluster, attr, [mfgCode: "0x1407"]) :
-        zigbee.readAttribute(cluster, attr)
-    return [result, "delay 250"].flatten().findAll { it != null }
+private List queueRead(Integer cluster, Object attr, Boolean manufacturer = false) {
+    Map options = manufacturer ? [mfgCode: "0x1407"] : [:]
+    return [zigbee.readAttribute(cluster, attr, options, 200)].flatten()
+}
+
+def readLightState() {
+    emitValue("driverVersion", "3.13.37_04")
+    return queueRead(6, 0) + queueRead(8, 0) + queueRead(0x0300, [3, 4]) +
+        queueRead(0x0300, 7) + queueRead(0x0300, 8)
 }
 
 def readHardwareSettings() {
@@ -79,10 +104,8 @@ def readHardwareSettings() {
 }
 
 def refresh() {
-    emitValue("driverVersion", "3.13.37_03")
-    List commands = []
-    [[0x0006, 0], [0x0008, 0], [0x0300, 0], [0x0300, 1],
-     [0x0300, 3], [0x0300, 4], [0x0300, 7], [0x0300, 8], [0x0300, 0x4010], [0x0006, 0x4003], [0x0400, 0], [0x0406, 0], [0x042E, 0]].each { pair ->
+    List commands = readLightState()
+    [[0x0300, 0x4010], [0x0006, 0x4003], [0x0400, 0], [0x0406, 0], [0x042E, 0]].each { pair ->
         commands.addAll(queueRead(pair[0] as Integer, pair[1] as Integer))
     }
     commands.addAll(readHardwareSettings())
@@ -123,11 +146,33 @@ private Long unsignedHex(Object raw) {
 
 def parse(String message) {
     if (debugLog) log.debug "RX raw: " + message
-    if (!message || message.startsWith("catchall")) return
+    if (!message) return
     Map frame = zigbee.parseDescriptionAsMap(message)
     if (debugLog) log.debug "RX parsed: " + frame
-    if (frame?.clusterInt == null || frame.attrInt == null || frame.value == null) return
+    if (frame?.clusterInt == null) return
     Integer cluster = frame.clusterInt as Integer
+    List attrs = [frame]
+    if (frame.additionalAttrs instanceof List) attrs.addAll(frame.additionalAttrs)
+    attrs.each { Map item ->
+        if (item.attrInt != null && item.value != null) parseAttribute(cluster, item)
+    }
+    // Wait for both coordinates before recalculating the hue.
+    if (cluster == 0x0300 && state.freshX && state.freshY) {
+        state.freshX = false
+        state.freshY = false
+        updateHueFromXY()
+    }
+    if (cluster == 0x0300 && attrs.any { it.attrInt in [3,4,7,8] }) {
+        if (state.lightMode == "CT" && state.whiteKelvin != null) {
+            emitValue("colorName", convertTemperatureToGenericColorName(state.whiteKelvin as Integer))
+        } else if (state.lightMode == "RGB" && state.rgbName != null) {
+            emitValue("colorName", state.rgbName)
+            emitValue("color", state.rgbHex)
+        }
+    }
+}
+
+private void parseAttribute(Integer cluster, Map frame) {
     Integer attr = frame.attrInt as Integer
     Long raw = unsignedHex(frame.value)
     if (raw == null) return
@@ -135,7 +180,7 @@ def parse(String message) {
     if (cluster == 0x042E && settingsTable().containsKey(attr)) {
         Map spec = settingsTable()[attr]
         String expected = spec.type == 0x21 ? "21" : "20"
-        if (frame.encoding != expected || raw < spec.low || raw > spec.high) {
+        if (frame.encoding != expected || raw < spec.low || raw > (attr == 0xF006 ? 6 : spec.high)) {
             log.warn "Unexpected R3 setting response for " + attr
             return
         }
@@ -154,31 +199,47 @@ def parse(String message) {
             if (attr == 0) emitValue("motion", (raw & 1L) ? "active" : "inactive")
             break
         case 0x0400:
-            if (attr == 0 && raw < 0xFFFFL)
-                emitValue("illuminance", raw == 0 ? 0 : Math.round(Math.pow(10, (raw - 1) / 10000.0d)), "lx")
+            if (attr == 0 && raw < 0xFFFFL) {
+                Long lux = raw == 0 ? 0L : Math.round(Math.pow(10, (raw - 1) / 10000.0d))
+                def previous = device.currentValue("illuminance")
+                if (previous == null || Math.abs(lux - (previous as Long)) >= ((settings.luxDelta ?: 1) as Integer))
+                    emitValue("illuminance", lux, "lx")
+            }
             break
         case 0x0006:
-            if (attr == 0) emitValue("switch", raw == 0 ? "off" : "on")
+            if (attr == 0 && raw <= 1) {
+                if (state.offCheckAt && now() >= (state.offCheckAt as Long)) state.offReport = raw
+                emitValue("switch", raw == 0 ? "off" : "on")
+            }
             if (attr == 0x4003) {
                 Map modes = [(0): "off", (1): "on", (2): "toggle", (255): "previous"]
                 if (modes[raw.intValue()]) emitValue("powerOnBehavior", modes[raw.intValue()])
             }
             break
         case 0x0008:
-            if (attr == 0 && raw <= 254) emitValue("level", Math.round(raw * 100.0d / 254), "%")
+            if (attr == 0 && raw <= 254) {
+                Integer level = raw == 0 ? 0 : Math.max(1, Math.round(raw * 100.0d / 254) as Integer)
+                if (level > 0 && !state.fadingOff) state.lastLevel = level
+                emitValue("level", level, "%")
+            }
             break
         case 0x0300:
             if (attr == 0 && raw <= 254) emitValue("hue", Math.round(raw * 100.0d / 254), "%")
             if (attr == 1 && raw <= 254) emitValue("saturation", Math.round(raw * 100.0d / 254), "%")
-            if (attr == 3 && raw <= 0xFEFFL) { state.lastX = raw; emitValue("colorX", raw / 65536.0d); updateHueFromXY() }
-            if (attr == 4 && raw <= 0xFEFFL) { state.lastY = raw; emitValue("colorY", raw / 65536.0d); updateHueFromXY() }
+            if (attr == 3 && raw <= 0xFEFFL) { state.lastX = raw; state.freshX = true; emitValue("colorX", raw / 65536.0d) }
+            if (attr == 4 && raw <= 0xFEFFL) { state.lastY = raw; state.freshY = true; emitValue("colorY", raw / 65536.0d) }
             if (attr == 0x4010 && raw <= 65535L) emitValue("startupColorMired", raw)
-            if (attr == 7 && raw >= 1 && raw < 0xFFFFL)
-                emitValue("colorTemperature", Math.round(1000000.0d / raw), "K")
-            if (attr == 8 && raw <= 2) emitValue("colorMode", raw == 2 ? "CT" : "RGB")
+            if (attr == 7 && raw >= 154 && raw <= 500) {
+                state.whiteKelvin = Math.round(1000000.0d / raw) as Integer
+                emitValue("colorTemperature", state.whiteKelvin, "K")
+            }
+            if (attr == 8 && raw <= 2) {
+                state.lightMode = raw == 2 ? "CT" : "RGB"
+                emitValue("colorMode", state.lightMode)
+            }
             break
         case 0x042E:
-            if (attr == 0 && raw < 0xFFFFFFFFL) {
+            if (attr == 0 && raw < 0xFFFFFFFFL && frame.encoding in ["39", "23", "21"]) {
                 Long ppb = raw
                 if (frame.encoding == "39") {
                     float f = Float.intBitsToFloat(raw.intValue())
@@ -225,20 +286,130 @@ def resetTvocCalibration() {
 private String little16(Integer value) {
     return String.format("%02X %02X", value & 255, (value >> 8) & 255)
 }
-private List lightCommand(Integer cluster, Integer command, String payload, List reads) {
-    List result = [zigbee.command(cluster, command, payload)].flatten()
-    result.add("delay 500")
-    reads.each { pair -> result.addAll(queueRead(pair[0] as Integer, pair[1] as Integer)) }
+private Integer tenths(Object seconds, Object fallback) {
+    BigDecimal n = (seconds == null ? fallback : seconds) as BigDecimal
+    return Math.round(Math.max(0d, Math.min(6553.4d, n.doubleValue())) * 10d) as Integer
+}
+
+// Only the first frame in a batch can supply power. No delayed level-with-on/off
+// after reads, ever. All reporting comes from the R3.
+private List lightWrite(Integer cluster, Integer command, String payload = "") {
+    List frames = [zigbee.command(cluster, command, [:], 0, payload)].flatten()
+    if (debugLog) log.debug "R3 TX " + frames
+    return frames
+}
+
+private void cancelOffCheck() {
+    if (state.offCheckAt != null) {
+        unschedule("verifyOff")
+        state.remove("offCheckAt")
+        state.remove("offReport")
+    }
+}
+
+// Some R3s stop a running level ramp on the first Off and remain powered.
+// Retry once only on a fresh on report, unless superseded by another command.
+void verifyOff(Map data) {
+    if (state.offCheckAt == null || data?.at != state.offCheckAt) return
+    def reported = state.remove("offReport")
+    state.remove("offCheckAt")
+    if (reported != 1 || device.currentValue("switch") != "on") return
+    if (debugLog) log.debug "R3 still on after Off, retrying once"
+    List frames = lightWrite(6, 0) + afterLight(0)
+    sendHubCommand(new hubitat.device.HubMultiAction(frames, hubitat.device.Protocol.ZIGBEE))
+}
+
+private List levelWrite(Object value, Integer duration) {
+    cancelOffCheck()
+    Integer level = Math.max(0, Math.min(100, value as Integer))
+    if (level > 0) level = Math.max(level, Math.min(100, (settings.r3MinimumLevel ?: 1) as Integer))
+    state.fadingOff = level == 0
+    if (level == 0) {
+        Long at = now() + duration * 100 + 200
+        state.offCheckAt = at
+        runInMillis(duration * 100 + 1100, "verifyOff", [overwrite:true, data:[at:at]])
+        if (!duration) {
+            if ((state.rampUntil ?: 0L) > now()) {
+                state.remove("rampUntil")
+                return lightWrite(8, 3) + ["delay 100"] + lightWrite(6, 0)
+            }
+            return lightWrite(6, 0)
+        }
+    }
+    state.rampUntil = duration ? now() + duration * 100 + 100 : 0L
+    Integer raw = Math.round(level * 254.0d / 100) as Integer
+    return lightWrite(8, 4, String.format("%02X ", raw) + little16(duration))
+}
+
+private List afterLight(Integer duration, List colorAttrs = []) {
+    List result = ["delay " + (duration * 100 + 350)]
+    result.addAll(queueRead(6, 0))
+    result.addAll(queueRead(8, 0))
+    if (colorAttrs) {
+        result.addAll(queueRead(0x0300, colorAttrs))
+        result.addAll(queueRead(0x0300, 8))
+    }
     return result
 }
-def on() { return [zigbee.on(), "delay 250", queueRead(0x0006, 0)].flatten() }
-def off() { return [zigbee.off(), "delay 250", queueRead(0x0006, 0)].flatten() }
-def setLevel(value, rate = null) {
-    Integer level = Math.max(0, Math.min(100, value as Integer))
-    Integer raw = Math.round(level * 254.0d / 100) as Integer
-    Integer duration = rate == null ? 10 : Math.max(0, Math.min(65535, ((rate as BigDecimal) * 10).intValue()))
-    return lightCommand(0x0008, 0x04, String.format("%02X ", raw) + little16(duration), [[0x0008, 0], [0x0006, 0]])
+
+def on() {
+    cancelOffCheck()
+    state.fadingOff = false
+    Integer duration = tenths(settings.onSeconds, 0)
+    if (!duration) return lightWrite(6, 1) + afterLight(0)
+    return levelWrite(state.lastLevel ?: device.currentValue("level") ?: 100, duration) + afterLight(duration)
 }
+
+def off() {
+    Integer duration = tenths(settings.offSeconds, 0)
+    def level = device.currentValue("level")
+    if (!state.fadingOff && level && (level as Integer) > 0) state.lastLevel = level
+    return levelWrite(0, duration) + afterLight(duration)
+}
+
+def setLevel(value, rate = null) {
+    Integer duration = tenths(rate, settings.levelSeconds ?: 1)
+    return levelWrite(value, duration) + afterLight(duration)
+}
+
+def startLevelChange(String direction) {
+    if (!(direction in ["up", "down"])) return []
+    state.fadingOff = false
+    cancelOffCheck()
+    state.rampUntil = now() + 12000L
+    Integer rate = (settings.rampRate ?: "50") as Integer
+    return lightWrite(8, 5, String.format("%02X %02X", direction == "up" ? 0 : 1, rate))
+}
+
+def stopLevelChange() {
+    state.remove("rampUntil")
+    return lightWrite(8, 3) + afterLight(0)
+}
+
+private List applyColor(Integer command, String target, Integer duration, Object level) {
+    List frames = []
+    if (level != null) {
+        if ((level as Integer) <= 0) return setLevel(0, duration / 10.0d)
+        frames.addAll(levelWrite(level, duration))
+        frames.add("delay 100")
+    } else {
+        Boolean needsOn = state.fadingOff || device.currentValue("switch") != "on"
+        cancelOffCheck()
+        state.fadingOff = false
+        if (needsOn) {
+            frames.addAll(lightWrite(6, 1))
+            frames.add("delay 100")
+        }
+    }
+    frames.addAll(lightWrite(0x0300, command, target + " " + little16(duration)))
+    frames.addAll(afterLight(duration, command == 7 ? [3, 4] : [7]))
+    return frames
+}
+
+def setColorWithTransition(hue, saturation, level, seconds) {
+    return setColor([hue:hue, saturation:saturation, level:level, rate:seconds])
+}
+
 private Double linearChannel(Double v) {
     return v > 0.04045d ? Math.pow((v + 0.055d) / 1.055d, 2.4d) : v / 12.92d
 }
@@ -259,28 +430,55 @@ def setColor(Map color) {
         case 4: rgb = [q,0d,c]; break
         default: rgb = [c,0d,q]
     }
-    Double r = linearChannel((rgb[0] as Double) + m)
-    Double g = linearChannel((rgb[1] as Double) + m)
-    Double b = linearChannel((rgb[2] as Double) + m)
+    return rgbTarget(rgb[0] + m, rgb[1] + m, rgb[2] + m, color.level, color.rate)
+}
+
+def setRGB(red, green, blue) {
+    List channels
+    try { channels = [red, green, blue].collect { Integer.valueOf(it.toString()) } }
+    catch (Exception ignored) { log.warn "RGB requires three whole numbers"; return [] }
+    if (channels.any { it < 0 || it > 255 }) { log.warn "RGB range is 0-255"; return [] }
+    Integer peak = channels.max()
+    if (peak == 0) return off()
+    Integer level = Math.max(1, Math.round(peak * 100.0d / 255) as Integer)
+    Double scale = 1.0d / peak
+    return rgbTarget(channels[0] * scale, channels[1] * scale, channels[2] * scale, level, null)
+}
+
+private List rgbTarget(Double red, Double green, Double blue, level, rate) {
+    Double r = linearChannel(red)
+    Double g = linearChannel(green)
+    Double b = linearChannel(blue)
     Double xx = 0.4124d*r + 0.3576d*g + 0.1805d*b
     Double yy = 0.2126d*r + 0.7152d*g + 0.0722d*b
     Double zz = 0.0193d*r + 0.1192d*g + 0.9505d*b
     Double total = xx + yy + zz
-    List commands = setXY(xx / total, yy / total)
-    if (color.level != null) commands.addAll(setLevel(color.level))
-    return commands
+    return moveXY(xx / total, yy / total, level, rate)
 }
 
-def setHue(value) { return setColor([hue: value, saturation: device.currentValue("saturation") ?: 100]) }
+def setHue(value) {
+    def saturation = device.currentValue("saturation")
+    return setColor([hue: value, saturation: saturation == null ? 100 : saturation])
+}
 def setSaturation(value) { return setColor([hue: device.currentValue("hue") ?: 0, saturation: value]) }
-def setColorTemperature(value, rate = null, level = null) {
+
+private Map whitePresets() {
+    return ["Incandescent (2700 K)":2700, "Soft White (3000 K)":3000, "Warm White (3500 K)":3500,
+            "Bright White (4000 K)":4000, "Horizon (5000 K)":5000, "Daylight (5500 K)":5500,
+            "Electronic (6000 K)":6000, "Skylight (6500 K)":6500]
+}
+
+def setWhitePreset(String preset, level = null, seconds = null) {
+    Integer kelvin = whitePresets()[preset]
+    if (kelvin == null) return []
+    return setColorTemperature(kelvin, level, seconds)
+}
+
+def setColorTemperature(value, level = null, transitionTime = null) {
     Integer kelvin = value as Integer
-    if (kelvin < 2000 || kelvin > 6493) { log.warn "Temperature outside 2000ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“6493 K"; return [] }
+    if (kelvin < 2000 || kelvin > 6500) { log.warn "Temperature outside 2000-6500 K"; return [] }
     Integer mired = Math.max(154, Math.min(500, Math.round(1000000.0d / kelvin) as Integer))
-    Integer duration = rate == null ? 10 : Math.max(0, Math.min(65535, ((rate as BigDecimal) * 10).intValue()))
-    List result = lightCommand(0x0300, 0x0A, little16(mired) + " " + little16(duration), [[0x0300, 7], [0x0300, 8]])
-    if (level != null) result.addAll(setLevel(level, rate))
-    return result
+    return applyColor(10, little16(mired), tenths(transitionTime, settings.ctSeconds ?: 1), level)
 }
 def clearHubitatStates() {
     // Clear stored state/atomicState and current attribute values on the hub.
@@ -289,9 +487,9 @@ def clearHubitatStates() {
     log.info "Cleared stored and current Hubitat states for this device"
 }
 
-def installed() { emitValue("driverVersion", "3.13.37_03") }
+def installed() { emitValue("driverVersion", "3.13.37_04") }
 def updated() {
-    emitValue("driverVersion", "3.13.37_03")
+    emitValue("driverVersion", "3.13.37_04")
     unschedule("disableDebug")
     if (debugLog) runIn(1800, "disableDebug")
 }
@@ -315,13 +513,9 @@ def setStartupColorMired(value) {
     if ((mired < 154 || mired > 500) && mired != 65535) return []
     return standardWrite(0x0300, 0x4010, 0x21, mired)
 }
-private Integer rgbTransitionTenths() {
-    try {
-        BigDecimal seconds = new BigDecimal((settings?.rgbTransitionSeconds ?: "1").toString())
-        return Math.max(0, Math.min(65535, (seconds * 10).intValue()))
-    } catch (Exception ignored) { return 10 }
-}
-def setXY(x, y) {
+def setXY(x, y) { return moveXY(x, y, null, null) }
+
+private List moveXY(x, y, level, seconds) {
     Double cx
     Double cy
     try {
@@ -331,14 +525,16 @@ def setXY(x, y) {
     if (!Double.isFinite(cx) || !Double.isFinite(cy) || cx <= 0 || cy <= 0 || cx + cy > 1) return []
     Integer rx = Math.min(0xFEFF, Math.round(cx * 65536) as Integer)
     Integer ry = Math.min(0xFEFF, Math.round(cy * 65536) as Integer)
-    return lightCommand(0x0300, 0x07, little16(rx) + " " + little16(ry) + " " + little16(rgbTransitionTenths()), [[0x0300, 3], [0x0300, 4]])
+    return applyColor(7, little16(rx) + " " + little16(ry), tenths(seconds, settings.rgbTransitionSeconds ?: 1), level)
 }
+
 def runLightEffect(String effect) {
+    cancelOffCheck()
     Map identify = [blink: 0, breathe: 1, okay: 2, channel_change: 11, finish_effect: 254, stop_effect: 255]
     if (identify.containsKey(effect))
-        return zigbee.command(0x0003, 0x40, String.format("%02X 00", identify[effect] as Integer))
-    if (effect == "colorloop") return zigbee.command(0x0300, 0x01, "01 11")
-    if (effect == "stop_colorloop") return zigbee.command(0x0300, 0x01, "00 00")
+        return lightWrite(0x0003, 0x40, String.format("%02X 00", identify[effect] as Integer))
+    if (effect == "colorloop") return lightWrite(0x0300, 0x01, "01 11")
+    if (effect == "stop_colorloop") return lightWrite(0x0300, 0x01, "00 00")
     return []
 }
 
@@ -363,12 +559,17 @@ private void updateHueFromXY() {
     Double lo = Math.min(r, Math.min(g,b))
     Double d = hi-lo
     Double hue = 0d
-    if (d > 0.00001d) {
+    if (d > 0.005d) {
         if (hi == r) hue = ((g-b)/d) % 6d
         else if (hi == g) hue = (b-r)/d + 2d
         else hue = (r-g)/d + 4d
         if (hue < 0) hue += 6d
     }
-    emitValue("hue", Math.round(hue / 6d * 100d), "%")
-    emitValue("saturation", Math.round(hi == 0 ? 0d : d/hi*100d), "%")
+    Integer h = Math.round(hue / 6d * 100d) as Integer
+    Integer sat = Math.round(hi == 0 || d <= 0.005d ? 0d : d/hi*100d) as Integer
+    emitValue("hue", h, "%")
+    emitValue("saturation", sat, "%")
+    state.rgbName = convertHueToGenericColorName(h, sat)
+    state.rgbHex = String.format("#%02X%02X%02X", Math.round(r*255) as Integer,
+        Math.round(g*255) as Integer, Math.round(b*255) as Integer)
 }

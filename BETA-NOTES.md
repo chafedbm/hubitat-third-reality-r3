@@ -1,10 +1,29 @@
-# Beta 3.13.37_03
+# Beta 3.13.37_04
+
+## Light control and reporting
+
+- The driver sends the power or brightness command first and the color command 100 ms later. Only reads follow the transition. Earlier versions could issue a delayed brightness command that switched the light back on after Off.
+- A native Off during a level fade stops the ramp first. A fresh On report after the requested shutoff can trigger one additional Off. A newer On, color or brightness request cancels that check.
+- Color temperature arguments now follow Hubitat's order of Kelvin, optional brightness and optional transition time. Review any custom calls that worked around the former order.
+- Added `setWhitePreset`, `setRGB`, `setColorWithTransition`, `readLightState`, `startLevelChange` and `stopLevelChange`. See the [examples](README.md#rule-machine).
+- Read both XY coordinates together, process additional attributes in a report, and derive hue and saturation from the pair. Use the reported RGB or CT mode to select the color name. The device controls the path between colors.
+- The existing RGB preference is preserved. Default level and CT transitions are one second. On and Off use native commands by default. Other preferences control minimum nonzero level, continuous dimming rate and the lux change required to publish an event. The lux filter runs on the hub.
+- Debug logging includes outgoing light frames. Debug stays off by default and automatically disables after 30 minutes when enabled.
 
 ## Validation
 
-Hubitat compiled this standalone driver. Hardware testing remains pending.
+Tested on one Third Reality **3RPL01084Z** with firmware **v1.00.40**. The checks compare commands with device-reported states. Visual color accuracy, flicker and perceived smoothness require observation.
 
-The prior driver read the four presence settings and TVOC alert settings on a sensor running **v1.00.40**. This does not establish that the standalone driver works on hardware. Firmware v1.00.40 was the latest listed by Third Reality when checked.
+- Two separate Rule Machine runs sent blue, cyan, green, Off, red, magenta and Off with four seconds between actions. The hub received the five target hues, 50% level and both Off reports with the two-second RGB transition.
+- Three Off commands during separate RGB fades left the light off. Direct RGB magenta reached 50% and RGB zero switched off.
+- Set White Preset returned 4000 K for Bright White and 5495 K for Daylight. Hubitat reported Moonlight and Daylight respectively.
+- Nine white-light targets from 2700 K through 6500 K at 35% reported CT mode and the expected rounded values. See the [readback table](README.md#rule-machine).
+- Checked the four detection settings and TVOC settings by reading them. No calibration, reset or sensitivity changes were required.
+- Run `groovy tests/LightTest.groovy` from the repository root for offline command and parser tests with a simulated Zigbee interface.
+
+## Limits
+
+[Third Reality firmware notes](https://www.thirdreality.com/pages/firmware/smart-presence-sensor-r3) list exit levels 1-6. The [Zigbee2MQTT R3 definition](https://www.zigbee2mqtt.io/devices/3RPL01084Z.html) lists 1-4. This build accepts reports of 1-6 and retains the 1-4 write range until the extra levels are verified. The physical Level and Reset buttons have firmware-defined functions. No supported remapping interface was found.
 
 ## Switching drivers
 
@@ -24,15 +43,14 @@ The cleanup calls deleteAllStates() for stored state and atomic state, followed 
 
 ## Changes in 3.13.37_03
 
-Added the RGB transition time preference (default 1 second). Color and XY commands send the selected duration to the device. Smoothness and color path depend on the device. Hardware verification is pending.
+Added the RGB transition time preference (default 1 second). Color and XY commands send the selected duration to the device. Smoothness and color path depend on the device.
 
-## Testing checklist
+## Further testing
 
 - Verify motion and vacancy while seated.
 - Read all hardware settings and compare against the built-in driver.
 - Change one setting at a time and verify readback.
-- Test RGB transition time at 2 seconds with Set Color in Rule Machine.
-- Test light power, dimming, XY color, color temperature and startup behavior.
+- Verify optional power fades, continuous dimming, effects and startup behavior on your firmware.
 - Test TVOC alert settings. Calibration reset changes the sensor's calibration, so run it only intentionally.
 - Test clearHubitatStates and both switching directions.
 - Enable debug logging only while investigating issues. It turns off after 30 minutes.
